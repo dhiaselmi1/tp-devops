@@ -19,3 +19,8 @@ def test_remise_de_10_pourcent():
 def test_montant_negatif_refuse():
     with pytest.raises(ValueError):           # le code doit lever une erreur
         calculer_tva(-5)
+
+
+def test_remise_invalide_refusee():
+    with pytest.raises(ValueError):           # une remise de 150 % n'a pas de sens
+        appliquer_remise(50, 150)
