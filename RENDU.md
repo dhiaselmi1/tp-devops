@@ -6,22 +6,40 @@ Dépôt fil rouge : API Catalogue (FastAPI). Ce document regroupe les livrables 
 
 ## TP 1 — Pipeline CI/CD avec GitHub Actions
 
-**Livrable 1 — pipeline en succès (8 tests + flake8 verts)** : voir `preuves-tp1-succes.txt`
-(commit `6efbcfe` « Correction du taux de TVA »), 8 passed, couverture 96 %.
+**Livrable 1 — pipeline réel sur GitHub Actions, les deux jobs verts** :
+[52169811875](https://github.com/dhiaselmi1/tp-devops/actions/runs/52169811875)
+(`Lint et tests` ✓ puis `Déploiement staging` ✓, enchaînés via `needs: test`).
 
-[CAPTURE:tp1-pytest-succes.png|Exécution locale des 8 tests — tous verts, couverture 96 %]
+[CAPTURE:tp1-pipeline-vert.png|GitHub Actions — run 52169811875 : jobs « Lint et tests » et « Déploiement staging » tous deux verts]
 
-**Livrable 2 — pipeline en échec** : voir `preuves-tp1-echec.txt`
-(commit `0b42b58` « Mise à jour du taux de TVA »). 3 tests échouent :
-`assert 18.0 == 19.0`, `assert 236.0 == 238.0`, `assert 59.0 == 59.5`.
+**Livrable 2 — pipeline en échec réel** : `TAUX_TVA` poussé à `0.18` →
+[52169571644](https://github.com/dhiaselmi1/tp-devops/actions/runs/52169571644), job
+`Lint et tests` rouge, log réel :
+```
+>       assert calculer_tva(100) == 19.0          # l'exemple du cours
+E       assert 18.0 == 19.0
+FAILED tests/test_calculs.py::test_tva_sur_100_dinars - assert 18.0 == 19.0
+3 failed, 5 passed, 1 warning in 0.56s
+```
+Le job `Déploiement staging` ne s'exécute pas (`needs: test`, qui a échoué).
 
-[CAPTURE:tp1-pytest-echec.png|Pipeline en échec après introduction du bug (TAUX_TVA=0.18) — 3 failed, 5 passed]
+[CAPTURE:tp1-pipeline-rouge.png|GitHub Actions — run 52169571644 : job « Lint et tests » rouge, assert 18.0 == 19.0 visible, « Déploiement staging » non exécuté]
 
-**Livrable 3 — `.github/workflows/ci.yml` final commenté** : voir le fichier dans le dépôt.
-Historique Git : vert (`2ff8ae7`) → rouge (`0b42b58`) → vert (`6efbcfe`), exactement la séquence
-attendue par le TP (étape 3).
+**Livrable 3 — historique réel vert → rouge → vert** :
+[52169654121](https://github.com/dhiaselmi1/tp-devops/actions/runs/52169654121) (`TAUX_TVA` remis à
+`0.19`, les deux jobs repassent au vert juste après le run rouge ci-dessus) :
 
-**Livrable 4 — Réponses aux questions de compréhension**
+[CAPTURE:tp1-historique.png|Liste des exécutions GitHub Actions : vert (52169811875 et précédents) → rouge (52169571644) → vert (52169654121)]
+
+**Livrable 4 — Pull Request, déploiement ignoré** : PR
+[#1](https://github.com/dhiaselmi1/tp-devops/pull/1) (`feature/remise` → `main`), run
+[52169775212](https://github.com/dhiaselmi1/tp-devops/actions/runs/52169775212) : job `Lint et
+tests` vert, job `Déploiement staging` **skipped** (la condition `if: github.ref ==
+'refs/heads/main'` exclut les Pull Requests).
+
+[CAPTURE:tp1-pr-skipped.png|Pull Request #1 feature/remise : « Lint et tests » vert, « Déploiement staging » skipped]
+
+**Livrable 5 — Réponses aux questions de compréhension**
 
 1. Un **job** est un ensemble de *steps* exécutés sur une même machine (runner) ; les steps d'un
    job partagent le système de fichiers, alors que deux jobs tournent sur deux machines distinctes
@@ -229,3 +247,192 @@ que le Service répartit le trafic entre les pods.
    `kubectl set image deployment/tp-api tp-api=ghcr.io/<compte>/tp-api:<sha>` en utilisant un
    kubeconfig stocké dans les secrets GitHub — remplaçant ainsi le simple `echo` de simulation par
    un déploiement réel, déclenché automatiquement si les tests du job `test` réussissent.
+
+## Annexe — fichiers de configuration
+
+### `.github/workflows/ci.yml`
+```
+# Pipeline CI/CD du TP 1 — fichier .github/workflows/ci.yml
+name: CI                                  # nom affiché dans l'onglet « Actions »
+on:                                       # QUAND le pipeline se déclenche
+  push:
+    branches: [main]                      # à chaque push sur main
+  pull_request:
+    branches: [main]                      # à chaque Pull Request visant main
+  workflow_dispatch:                      # + bouton « Run workflow » (lancement manuel)
+
+jobs:
+  # ---------------------------------------------------------------- job 1 : intégration continue
+  test:
+    name: Lint et tests
+    runs-on: ubuntu-latest                # machine virtuelle neuve fournie par GitHub
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4         # clone le dépôt dans la machine virtuelle
+      - name: Installer Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'          # entre guillemets ! (sinon 3.10 serait lu 3.1)
+          cache: pip                      # réutilise les paquets d'une exécution à l'autre
+      - name: Installer les dépendances
+        run: pip install -r requirements.txt
+      - name: Analyse statique (flake8)
+        run: flake8 app/ tests/ --max-line-length=120
+      - name: Tests unitaires et d'intégration
+        run: pytest tests/ -v --cov=app --cov-report=term-missing
+
+  # ---------------------------------------------------------------- job 2 : déploiement continu
+  deploy:
+    name: Déploiement staging
+    needs: test                           # ne démarre QUE si le job « test » a réussi
+    if: github.ref == 'refs/heads/main'   # seulement sur main (jamais pour une Pull Request)
+    runs-on: ubuntu-latest
+    environment: staging                  # environnement visible dans GitHub (historique)
+    steps:
+      - uses: actions/checkout@v4
+      - name: Simuler un déploiement
+        run: |
+          echo "Déploiement de la version ${{ github.sha }} vers l'environnement de staging..."
+          echo "Auteur du commit : ${{ github.actor }}"
+          echo "Déploiement terminé."
+```
+
+### `Dockerfile`
+```
+# ---- Image de base : Python officiel, variante « slim » (≈ 50 Mo au lieu de ≈ 1 Go)
+FROM python:3.11-slim
+
+# ---- Réglages Python adaptés aux conteneurs
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    APP_VERSION=1.0.0
+# PYTHONDONTWRITEBYTECODE : pas de fichiers .pyc inutiles dans l'image
+# PYTHONUNBUFFERED       : les print/logs sortent immédiatement (visibles avec docker logs)
+
+# ---- Répertoire de travail dans le conteneur (créé s'il n'existe pas)
+WORKDIR /app
+
+# ---- 1) Dépendances d'abord : cette couche reste en CACHE tant que requirements.txt ne change pas
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# ---- 2) Code ensuite : modifier main.py ne relance PAS le long pip install
+COPY . .
+
+# ---- Sécurité : utilisateur sans privilèges, propriétaire de /app (SQLite y écrit local.db)
+RUN useradd --create-home appuser && chown -R appuser /app
+USER appuser
+
+# ---- Documentation du port écouté (n'ouvre rien à lui seul : c'est -p qui publie le port)
+EXPOSE 8000
+
+# ---- Commande lancée au démarrage du conteneur (forme JSON = pas de shell intermédiaire)
+# 0.0.0.0 : écouter sur toutes les interfaces, sinon l'API serait injoignable depuis l'hôte
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+```
+
+### `.dockerignore`
+```
+# Fichiers à NE PAS envoyer au moteur Docker (image plus petite, build plus rapide, pas de secrets)
+.git
+.github
+.venv
+__pycache__/
+*.pyc
+.pytest_cache/
+*.db
+k8s/
+.env
+```
+
+### `docker-compose.yml`
+```
+# docker-compose.yml — l'API et sa base PostgreSQL démarrent ensemble
+services:
+  api:                                  # service 1 : notre API
+    build: .                            # construit l'image à partir du Dockerfile du dossier courant
+    image: tp-api:1.0                   # nom donné à l'image construite (réutilisé au TP 3)
+    ports:
+      - "8000:8000"                     # port de l'HÔTE : port du CONTENEUR
+    environment:
+      # « db » = nom du service ci-dessous : Compose fournit un DNS interne entre conteneurs
+      - DATABASE_URL=postgresql://user:pass@db:5432/appdb
+    depends_on:
+      db:
+        condition: service_healthy      # attend que PostgreSQL soit PRÊT, pas seulement démarré
+    restart: unless-stopped             # redémarre l'API si elle plante
+  db:                                   # service 2 : la base de données
+    image: postgres:15                  # image officielle, téléchargée depuis Docker Hub
+    environment:
+      - POSTGRES_USER=user
+      - POSTGRES_PASSWORD=pass          # TP uniquement : en vrai, utiliser un fichier .env non versionné
+      - POSTGRES_DB=appdb
+    volumes:
+      - db_data:/var/lib/postgresql/data   # les données survivent à la suppression du conteneur
+    healthcheck:                        # Compose teste la base toutes les 5 s
+      test: ["CMD-SHELL", "pg_isready -U user -d appdb"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  db_data:                              # volume nommé, géré par Docker
+```
+
+### `k8s/deployment.yaml`
+```
+# =====================================================================
+# k8s/deployment.yaml — TP 3 : l'API Catalogue sur Kubernetes
+# =====================================================================
+# 1) Deployment : l'ÉTAT DÉSIRÉ — « je veux toujours 3 pods de l'image tp-api:1.0 »
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tp-api
+  labels:
+    app: tp-api
+spec:
+  replicas: 3                         # nombre de pods maintenus en permanence
+  selector:
+    matchLabels:
+      app: tp-api                     # le Deployment gère les pods qui portent ce label...
+  template:                           # ...et voici le MODÈLE de ces pods
+    metadata:
+      labels:
+        app: tp-api                   # ...donc ce label doit être IDENTIQUE au selector
+    spec:
+      containers:
+        - name: tp-api
+          image: tp-api:1.0           # l'image construite au TP 2
+          imagePullPolicy: IfNotPresent   # image chargée dans Minikube : ne pas la chercher sur Docker Hub
+          ports:
+            - containerPort: 8000     # port écouté par uvicorn
+          env:
+            - name: APP_VERSION       # affichée par GET / (utile pour suivre une mise à jour)
+              value: "1.0.0"
+          readinessProbe:             # le pod ne reçoit du trafic qu'une fois PRÊT
+            httpGet: { path: /health, port: 8000 }
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:              # Kubernetes redémarre le conteneur s'il ne répond plus
+            httpGet: { path: /health, port: 8000 }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:                  # réservation et plafond (indispensables pour l'autoscaling)
+            requests: { cpu: 100m, memory: 128Mi }
+            limits:   { cpu: 500m, memory: 256Mi }
+---
+# 2) Service : adresse STABLE qui répartit le trafic entre les pods « app: tp-api »
+apiVersion: v1
+kind: Service
+metadata:
+  name: tp-api-service
+spec:
+  type: LoadBalancer                  # sur Minikube : exposé avec « minikube service » ou « minikube tunnel »
+  selector:
+    app: tp-api                       # cible : tous les pods portant ce label
+  ports:
+    - port: 80                        # port du Service
+      targetPort: 8000                # port du conteneur
+```
+
