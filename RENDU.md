@@ -191,7 +191,9 @@ $ kubectl top pods -l app=tp-api        # ~90 s plus tard, CPU réel mesuré
 tp-api-55bf9cc56d-cdc4p   118m
 tp-api-55bf9cc56d-mjn9z   121m
 tp-api-55bf9cc56d-q5cqz   162m
-...
+tp-api-55bf9cc56d-vlx2b   119m
+tp-api-55bf9cc56d-xzkp8   183m
+tp-api-55bf9cc56d-zq8gn   167m
 
 $ kubectl get hpa                      # montée réelle
 NAME     REFERENCE           TARGETS         MINPODS   MAXPODS   REPLICAS
