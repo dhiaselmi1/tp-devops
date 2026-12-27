@@ -136,19 +136,20 @@ et sa suppression explicite (`-v`) fait repartir d'une base vide.
 
 **Livrable 2 — auto-réparation (preuve réelle, cluster Minikube local)** :
 ```
-$ kubectl get pods
-NAME                      READY   STATUS    RESTARTS   AGE
-tp-api-55bf9cc56d-29zhw   1/1     Running   1 (29s ago)   39d
-tp-api-55bf9cc56d-q5cqz   1/1     Running   1 (29s ago)   39d
-tp-api-55bf9cc56d-zq8gn   0/1     Running   0             5s
+PS> kubectl get pods -l app=tp-api
+NAME                      READY   STATUS    RESTARTS       AGE
+tp-api-55bf9cc56d-8rf8s   1/1     Running   0              44s
+tp-api-55bf9cc56d-q5cqz   1/1     Running   1 (123m ago)   40d
+tp-api-55bf9cc56d-zq8gn   1/1     Running   0              123m
 
-$ kubectl delete pod tp-api-55bf9cc56d-29zhw
-pod "tp-api-55bf9cc56d-29zhw" deleted
+PS> kubectl delete pod tp-api-55bf9cc56d-8rf8s
+pod "tp-api-55bf9cc56d-8rf8s" deleted
 
-$ kubectl get pods       # quelques secondes plus tard
-NAME                      READY   STATUS    RESTARTS   AGE
-tp-api-55bf9cc56d-q5cqz   1/1     Running   1 (40s ago)   39d
-tp-api-55bf9cc56d-xzkp8   1/1     Running   0             4s    <- nouveau pod recréé automatiquement
+PS> kubectl get pods -l app=tp-api
+NAME                      READY   STATUS    RESTARTS       AGE
+tp-api-55bf9cc56d-nkw46   1/1     Running   0              7s    <- nouveau pod recréé automatiquement
+tp-api-55bf9cc56d-q5cqz   1/1     Running   1 (123m ago)   40d
+tp-api-55bf9cc56d-zq8gn   1/1     Running   0              123m
 tp-api-55bf9cc56d-zq8gn   1/1     Running   0             16s
 
 $ kubectl describe deployment tp-api | grep -A4 Events:
