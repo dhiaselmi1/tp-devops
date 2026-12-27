@@ -55,9 +55,9 @@ attendue par le TP (étape 3).
 **Livrable 3 — API + base fonctionnant ensemble** :
 ```
 $ docker compose ps
-NAME              IMAGE         STATUS                    PORTS
-tp-devops-api-1   tp-api:1.0    Up (healthy dependency)   0.0.0.0:8000->8000/tcp
-tp-devops-db-1    postgres:15   Up (healthy)              5432/tcp
+NAME              IMAGE         COMMAND                  SERVICE   STATUS                    PORTS
+tp-devops-api-1   tp-api:1.0    "uvicorn app.main:ap…"   api       Up 17 seconds             0.0.0.0:8000->8000/tcp
+tp-devops-db-1    postgres:15   "docker-entrypoint.s…"   db        Up 23 seconds (healthy)   5432/tcp
 
 $ curl http://localhost:8000/produits
 [{"id":1,"nom":"Clavier","prix_ht":50.0,"prix_ttc":59.5,"stock":3}]
@@ -66,16 +66,29 @@ $ docker exec tp-devops-db-1 psql -U user -d appdb -c "SELECT * FROM produits;"
  id |   nom   | prix_ht | stock
 ----+---------+---------+-------
   1 | Clavier |      50 |     3
+(1 row)
 ```
-Persistance vérifiée : après `docker compose down` (sans `-v`) puis `docker compose up -d`, le
-produit « Clavier » est toujours présent dans `GET /produits`. Après `docker compose down -v`, le
-volume `db_data` est supprimé.
+
+**Livrable 4 — persistance (séquence réelle, pas seulement affirmée)** :
+```
+$ docker compose down            # arrête et supprime les conteneurs, garde le volume
+$ docker compose up -d
+$ curl http://localhost:8000/produits
+[{"id":1,"nom":"Clavier","prix_ht":50.0,"prix_ttc":59.5,"stock":3}]      <- Clavier toujours là
+
+$ docker compose down -v         # supprime en plus le volume db_data
+$ docker compose up -d
+$ curl http://localhost:8000/produits
+[]                                                                       <- base reinitialisee
+```
+Le volume nommé `db_data` est bien ce qui porte la persistance : il survit à `down`/`up` normal,
+et sa suppression explicite (`-v`) fait repartir d'une base vide.
 
 [CAPTURE:tp2-docker-desktop.png|Docker Desktop — pile tp-devops : conteneurs api-1 (tp-api:1.0, port 8000) et db-1 (postgres:15) en cours d'exécution]
 
 [CAPTURE:tp1-swagger-api.png|Documentation interactive Swagger de l'API (http://localhost:8000/docs)]
 
-**Livrable 4 — Réponses aux questions de compréhension**
+**Livrable 5 — Réponses aux questions de compréhension**
 
 1. `docker stop` arrête le conteneur (il existe toujours, visible avec `docker ps -a`) ;
    `docker rm` supprime le conteneur arrêté ; `docker rmi` supprime l'image (impossible tant
