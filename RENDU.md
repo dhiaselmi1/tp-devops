@@ -33,9 +33,13 @@ attendue par le TP (étape 3).
    `production` qui s'enchaîne automatiquement après `staging` sans intervention humaine
    (aujourd'hui, un job `production` existerait plutôt avec un `environment` à approbation manuelle,
    ce qui resterait du Delivery).
-3. En YAML, `3.11` sans guillemets serait interprété comme un nombre flottant et donc lu `3.1` (le
-   deuxième zéro est perdu) ; entouré de guillemets, c'est une chaîne de caractères, interprétée
-   correctement par `actions/setup-python`. Même piège avec `3.10` ou `3.20`.
+3. En YAML, `3.11` sans guillemets reste lisible tel quel comme nombre flottant (3,11), donc ce cas
+   précis ne pose pas de piège. Le vrai piège est avec un zéro final : `3.10` sans guillemets serait
+   interprété comme le nombre flottant 3.10, qui s'écrit 3.1 (le zéro final est perdu) — de même
+   `3.20` deviendrait `3.2`. Entourer la version de guillemets en fait une chaîne de caractères dans
+   tous les cas, interprétée correctement par `actions/setup-python` : c'est pour cela que la bonne
+   pratique est de toujours écrire `python-version: "3.11"` entre guillemets, même quand ce cas
+   précis ne serait pas tronqué.
 4. L'étape 3 (détection immédiate d'une régression avant la mise en production) améliore surtout le
    **Change Failure Rate** (le déploiement défectueux est bloqué avant d'atteindre `staging`) et le
    **Lead Time for Changes** (retour en moins d'une minute au lieu d'un bug découvert plus tard,
@@ -116,23 +120,24 @@ et sa suppression explicite (`-v`) fait repartir d'une base vide.
 ```
 $ kubectl get pods
 NAME                      READY   STATUS    RESTARTS   AGE
-tp-api-55bf9cc56d-brmwk   1/1     Running   0          35s
-tp-api-55bf9cc56d-r64lh   1/1     Running   0          35s
-tp-api-55bf9cc56d-tggbm   1/1     Running   0          35s
+tp-api-55bf9cc56d-29zhw   1/1     Running   1 (29s ago)   39d
+tp-api-55bf9cc56d-q5cqz   1/1     Running   1 (29s ago)   39d
+tp-api-55bf9cc56d-zq8gn   0/1     Running   0             5s
 
-$ kubectl delete pod tp-api-55bf9cc56d-brmwk
-pod "tp-api-55bf9cc56d-brmwk" deleted
+$ kubectl delete pod tp-api-55bf9cc56d-29zhw
+pod "tp-api-55bf9cc56d-29zhw" deleted
 
 $ kubectl get pods       # quelques secondes plus tard
 NAME                      READY   STATUS    RESTARTS   AGE
-tp-api-55bf9cc56d-4lmjx   1/1     Running   0          10s   <- nouveau pod recréé automatiquement
-tp-api-55bf9cc56d-r64lh   1/1     Running   0          41s
-tp-api-55bf9cc56d-tggbm   1/1     Running   0          41s
+tp-api-55bf9cc56d-q5cqz   1/1     Running   1 (40s ago)   39d
+tp-api-55bf9cc56d-xzkp8   1/1     Running   0             4s    <- nouveau pod recréé automatiquement
+tp-api-55bf9cc56d-zq8gn   1/1     Running   0             16s
 
-$ kubectl describe deployment tp-api | grep -A3 Events:
+$ kubectl describe deployment tp-api | grep -A4 Events:
 Events:
   Type    Reason             Age   From                   Message
-  Normal  ScalingReplicaSet  41s   deployment-controller  Scaled up replica set tp-api-55bf9cc56d from 0 to 3
+  ----    ------             ----  ----                   -------
+  Normal  ScalingReplicaSet  9m41s  deployment-controller  Scaled up replica set tp-api-55bf9cc56d from 2 to 3
 ```
 
 [CAPTURE:tp3-self-healing.png|Suppression manuelle d'un pod puis recréation automatique (nouveau pod, 7 s d'âge)]
@@ -143,32 +148,56 @@ $ kubectl scale deployment tp-api --replicas=5
 deployment.apps/tp-api scaled
 
 $ kubectl get pods
-NAME                      READY   STATUS    RESTARTS   AGE
-tp-api-55bf9cc56d-4lmjx   1/1     Running   0          20s
-tp-api-55bf9cc56d-9v8xz   1/1     Running   0          6s
-tp-api-55bf9cc56d-bpv7r   1/1     Running   0          6s
-tp-api-55bf9cc56d-r64lh   1/1     Running   0          51s
-tp-api-55bf9cc56d-tggbm   1/1     Running   0          51s
+NAME                      READY   STATUS    RESTARTS      AGE
+tp-api-55bf9cc56d-g6vfq   1/1     Running   0             6s
+tp-api-55bf9cc56d-kn9q5   1/1     Running   0             6s
+tp-api-55bf9cc56d-q5cqz   1/1     Running   1 (58s ago)   39d
+tp-api-55bf9cc56d-xzkp8   1/1     Running   0             22s
+tp-api-55bf9cc56d-zq8gn   1/1     Running   0             34s
 ```
 
 **Bonus réalisés** : rolling update (`APP_VERSION=2.0.0`) suivi d'un `kubectl rollout undo`
-(retour à la révision 1, succès confirmé par `deployment "tp-api" successfully rolled out`), et
-Horizontal Pod Autoscaler (`kubectl autoscale --cpu-percent=70 --min=2 --max=10`, addon
-`metrics-server` activé) :
+(retour à la révision 1, succès confirmé par `deployment "tp-api" successfully rolled out`,
+`kubectl rollout history` montre les révisions 2 et 3), et Horizontal Pod Autoscaler
+(`kubectl autoscale --cpu-percent=70 --min=2 --max=10`, addon `metrics-server` activé), démontré
+dans les deux sens avec une charge CPU réellement générée (6 pods `busybox` en boucle sur
+`/produits`, pas seulement observée au repos) :
 ```
-$ kubectl get hpa
+$ kubectl get hpa                      # au repos
+NAME     REFERENCE           TARGETS       MINPODS   MAXPODS   REPLICAS
+tp-api   Deployment/tp-api   cpu: 2%/70%   2         10        3
+
+$ # 6 pods busybox lancent chacun 20 boucles wget en parallèle vers tp-api-service
+$ kubectl top pods -l app=tp-api        # ~90 s plus tard, CPU réel mesuré
+tp-api-55bf9cc56d-cdc4p   118m
+tp-api-55bf9cc56d-mjn9z   121m
+tp-api-55bf9cc56d-q5cqz   162m
+...
+
+$ kubectl get hpa                      # montée réelle
+NAME     REFERENCE           TARGETS         MINPODS   MAXPODS   REPLICAS
+tp-api   Deployment/tp-api   cpu: 134%/70%   2         10        6
+
+$ kubectl describe hpa tp-api | tail -3
+Events:
+  Type    Reason             Age   From                       Message
+  Normal  SuccessfulRescale  58s   horizontal-pod-autoscaler  New size: 6; reason: cpu resource
+          utilization (percentage of request) above target
+
+$ # charge arrêtée (pods busybox supprimés)
+$ kubectl get hpa                      # descente réelle, quelques minutes plus tard
 NAME     REFERENCE           TARGETS       MINPODS   MAXPODS   REPLICAS
 tp-api   Deployment/tp-api   cpu: 2%/70%   2         10        2
 ```
-Avec une charge CPU réelle de 2 % (bien sous le seuil de 70 %), le HPA a lui-même redescendu le
-nombre de réplicas de 5 à son minimum déclaré (2), preuve que la boucle d'autoscaling fonctionne
-dans les deux sens (montée et descente), pas seulement à la hausse.
+La charge CPU réelle a fait monter les réplicas de 3 à 6, puis, une fois la charge arrêtée, le HPA
+les a redescendus jusqu'à son minimum déclaré (2) : la boucle d'autoscaling fonctionne bien dans les
+deux sens (montée et descente), montée et descente toutes deux vérifiées en conditions réelles.
 
 Répartition de charge observée via `minikube service tp-api-service --url` : six requêtes
-successives sur `/` renvoient des champs `hote` différents (`brmwk`, `r64lh`, `tggbm`), confirmant
+successives sur `/` renvoient des champs `hote` différents (`xzkp8`, `q5cqz`, `zq8gn`), confirmant
 que le Service répartit le trafic entre les pods.
 
-[CAPTURE:tp3-kubectl-pods.png|État réel du cluster : pods, Deployment, HPA (REPLICAS: 3) et Service LoadBalancer]
+[CAPTURE:tp3-kubectl-pods.png|État réel du cluster au repos : pods, Deployment, HPA (REPLICAS au minimum déclaré) et Service LoadBalancer]
 
 **Livrable 4 — Réponses aux questions de compréhension**
 
